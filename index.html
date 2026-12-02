@@ -571,7 +571,7 @@ function clearAll(){S={days:{},tasks:[]};save();document.getElementById('clearCo
 const SB_URL='https://etrqscxciucqxhmlgusn.supabase.co';
 const SB_KEY='sb_publishable_MXmyh_gHObWZ16DK3a4JDQ_ZkLVKvIJ';
 const OWNER_KEY='agendaDoTempo_owner', SYNC_KEY='agendaDoTempo_synced';
-let sb=null, user=null, pushT=null, authMode='entrar';
+let sb=null, user=null, pushT=null, authMode=(localStorage.getItem('agendaDoTempo_hasAcct')?'entrar':'criar');
 const cloudReady=!!(SB_URL&&SB_KEY);
 function lsGet(k){try{return localStorage.getItem(k)}catch(e){return null}}
 function lsSet(k,v){try{localStorage.setItem(k,v)}catch(e){}}
@@ -611,7 +611,7 @@ function setAcct(st){
   const b=document.getElementById('acctBtn'),t=document.getElementById('acctTxt');if(!b)return;
   b.style.display=cloudReady?'inline-flex':'none';
   const dh=document.getElementById('dataHint'),dc=document.getElementById('dataCloud');
-  if(!user){b.classList.remove('on');t.textContent='Salvar na nuvem · Entrar';
+  if(!user){b.classList.remove('on');t.textContent='Salvar na nuvem · Criar conta ou entrar';
     if(cloudReady){dh.innerHTML='Agora a agenda está salva só neste aparelho. <b>Entre ou crie sua conta</b> para salvar na nuvem e abrir em qualquer celular ou computador.';dc.style.display='block';}
     return;}
   b.classList.add('on');
@@ -639,7 +639,7 @@ function renderAuth(msg,cls){
     <button class="linkbtn" onclick="authMode='entrar';renderAuth()">Voltar para entrar</button>`;
   } else {
     const nova=authMode==='criar';
-    h=`<div class="seg"><button class="${!nova?'on':''}" onclick="authMode='entrar';renderAuth()">Entrar</button><button class="${nova?'on':''}" onclick="authMode='criar';renderAuth()">Criar conta</button></div>
+    h=`<div class="seg"><button class="${nova?'on':''}" onclick="authMode='criar';renderAuth()">Criar conta</button><button class="${!nova?'on':''}" onclick="authMode='entrar';renderAuth()">Já tenho conta</button></div>
     <p class="hint" style="margin:8px 0 0">${nova?'Crie sua conta uma vez. Depois é só entrar com o mesmo e-mail e senha em qualquer aparelho.':'Entre para ver sua agenda em qualquer celular ou computador.'}</p>
     <label>E-mail</label><input type="text" id="aEmail" inputmode="email" autocomplete="email" placeholder="seu@email.com">
     <label>Senha</label>${pwField('aPw',nova?'Mínimo 6 caracteres':'Sua senha')}
@@ -651,7 +651,7 @@ function renderAuth(msg,cls){
 }
 function amsg(m,c){const e=document.getElementById('aMsg');if(e){e.textContent=m;e.className='msg '+(c||'');}}
 function trPt(e){const m=(e&&e.message||'').toLowerCase();
-  if(m.includes('invalid login'))return 'E-mail ou senha incorretos.';
+  if(m.includes('invalid login'))return 'E-mail ou senha incorretos. Ainda não tem conta? Toque em "Criar conta" acima.';
   if(m.includes('already registered')||m.includes('already been registered'))return 'Este e-mail já tem conta. Use a opção Entrar.';
   if(m.includes('password')&&m.includes('6'))return 'A senha precisa ter pelo menos 6 caracteres.';
   if(m.includes('not confirmed'))return 'Confirme seu e-mail pelo link que enviamos e tente de novo.';
@@ -688,7 +688,7 @@ async function onUser(u){
   const prev=lsGet(OWNER_KEY);
   if(u&&prev&&prev!==u.id){S={days:{},tasks:[]};lsSet(SYNC_KEY,'0');try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){}renderAll();}
   user=u;
-  if(u){lsSet(OWNER_KEY,u.id);setAcct('saving');await pull();if(document.getElementById('authBg').classList.contains('on')&&authMode!=='nova'){renderAuth();toast('Agenda salva na nuvem ☁︎');setTimeout(closeAuth,900);}}
+  if(u){lsSet(OWNER_KEY,u.id);lsSet('agendaDoTempo_hasAcct','1');setAcct('saving');await pull();if(document.getElementById('authBg').classList.contains('on')&&authMode!=='nova'){renderAuth();toast('Agenda salva na nuvem ☁︎');setTimeout(closeAuth,900);}}
   else setAcct();
 }
 function cloudInit(){
