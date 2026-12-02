@@ -132,6 +132,20 @@ nav.tabs button.on{color:var(--plum)}
 .hours{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
 .hours button{border:1px solid var(--line);background:#fff;border-radius:10px;padding:9px 0;font-weight:700;color:var(--ink)}
 .hours button.busy{color:#BBB}
+.acct{margin-top:10px;display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:#fff;border-radius:999px;padding:7px 14px;font-size:13px;font-weight:700;color:var(--plum);max-width:100%}
+.acct .dot{width:8px;height:8px;border-radius:50%;background:#C9BFC6;flex:none}
+.acct.on .dot{background:var(--q2)}
+.acct span.t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.auth label{display:block;font-size:13px;font-weight:700;margin:10px 0 4px}
+.pw{position:relative}
+.pw input{padding-right:46px}
+.pw .eye{position:absolute;right:6px;top:50%;transform:translateY(-50%);border:none;background:none;width:36px;height:36px;font-size:18px;color:var(--muted)}
+.auth .msg{font-size:13px;margin-top:10px;min-height:18px}
+.auth .msg.err{color:#B3261E}.auth .msg.ok{color:var(--q2)}
+.linkbtn{border:none;background:none;color:var(--plum);font-weight:700;font-size:13px;text-decoration:underline;padding:6px 0}
+.seg{display:flex;background:var(--bg);border-radius:999px;padding:4px;margin-bottom:6px}
+.seg button{flex:1;border:none;background:none;border-radius:999px;padding:8px;font-weight:700;font-size:14px;color:var(--muted)}
+.seg button.on{background:#fff;color:var(--plum);box-shadow:0 1px 3px rgba(0,0,0,.08)}
 footer{text-align:center;font-size:12px;line-height:1.7;color:var(--muted);padding:10px 16px 20px}
 </style>
 </head>
@@ -141,6 +155,7 @@ footer{text-align:center;font-size:12px;line-height:1.7;color:var(--muted);paddi
   <div class="kicker">Nauta Gestão</div>
   <h1>Agenda do Tempo <span style="color:var(--plum)">Nauta</span></h1>
   <p>Faça menos. Faça o que importa. Planeje seu dia em 10 minutos.</p>
+  <button class="acct" id="acctBtn" style="display:none" onclick="openAuth()"><span class="dot"></span><span class="t" id="acctTxt">Salvar na nuvem</span></button>
 </header>
 
 <main class="wrap">
@@ -292,7 +307,8 @@ footer{text-align:center;font-size:12px;line-height:1.7;color:var(--muted);paddi
   </div>
   <div class="card">
     <h2>Seus dados</h2>
-    <div class="hint" style="margin-bottom:10px">Tudo fica salvo só neste aparelho e neste navegador. Ninguém mais vê. Se limpar o navegador ou trocar de celular, a agenda começa do zero.</div>
+    <div class="hint" style="margin-bottom:10px" id="dataHint">Tudo fica salvo só neste aparelho e neste navegador. Ninguém mais vê. Se limpar o navegador ou trocar de celular, a agenda começa do zero.</div>
+    <div id="dataCloud" style="display:none;margin-bottom:12px"><button class="btn sm" onclick="openAuth()">Entrar ou criar conta</button></div>
     <button class="btn ghost sm" onclick="askClear()">Apagar tudo e recomeçar</button>
     <div id="clearConfirm" style="display:none;margin-top:10px" class="row">
       <span style="font-size:14px;flex:1">Tem certeza? Não dá para desfazer.</span>
@@ -318,6 +334,9 @@ footer{text-align:center;font-size:12px;line-height:1.7;color:var(--muted);paddi
   <div class="sheet"><h3 class="serif" style="font-size:20px">Em qual horário?</h3><p class="hint" id="sheetHint"></p><div class="hours" id="sheetHours"></div>
   <button class="btn ghost" style="margin-top:14px;width:100%" onclick="closeSheet()">Cancelar</button></div>
 </div>
+<div class="sheet-bg" id="authBg" onclick="if(event.target===this)closeAuth()">
+  <div class="sheet auth" id="authSheet"></div>
+</div>
 <div class="toast" id="toast"></div>
 
 <script>
@@ -325,7 +344,7 @@ footer{text-align:center;font-size:12px;line-height:1.7;color:var(--muted);paddi
 const KEY='agendaDoTempo_v1';
 let S={days:{},tasks:[]};
 try{const raw=localStorage.getItem(KEY); if(raw) S=Object.assign(S,JSON.parse(raw));}catch(e){}
-function save(){try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){}}
+function save(){S._ts=Date.now();try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){}if(window.cloudSchedule)cloudSchedule();}
 
 const CATS=['','neg','fam','eu','casa'];
 const CATNAME={'':'Área','neg':'Negócio','fam':'Família','eu':'Eu','casa':'Casa'};
@@ -546,6 +565,143 @@ function renderDots(){const n=day(todayIso).pomos||0;document.getElementById('do
 /* ---------- clear ---------- */
 function askClear(){document.getElementById('clearConfirm').style.display='flex';}
 function clearAll(){S={days:{},tasks:[]};save();document.getElementById('clearConfirm').style.display='none';renderDay();renderMatrix();toast('Agenda zerada');}
+
+
+/* ---------- nuvem (Supabase) ---------- */
+const SB_URL='';   // ex.: https://xxxx.supabase.co
+const SB_KEY='';   // chave "anon public"
+const OWNER_KEY='agendaDoTempo_owner', SYNC_KEY='agendaDoTempo_synced';
+let sb=null, user=null, pushT=null, authMode='entrar';
+const cloudReady=!!(SB_URL&&SB_KEY);
+function lsGet(k){try{return localStorage.getItem(k)}catch(e){return null}}
+function lsSet(k,v){try{localStorage.setItem(k,v)}catch(e){}}
+function lsDel(k){try{localStorage.removeItem(k)}catch(e){}}
+function dayScore(d){if(!d)return 0;let n=0;(d.top3||[]).forEach(p=>{if(p.t)n++});Object.values(d.blocks||{}).forEach(b=>{if(b.t)n++});n+=(d.quick||[]).length;if(d.note)n++;n+=d.pomos||0;return n;}
+function merge(remote,local,preferLocal){
+  const out={days:Object.assign({},remote.days||{}),tasks:[]};
+  Object.keys(local.days||{}).forEach(k=>{const r=out.days[k],l=local.days[k];
+    if(!r) out.days[k]=l; else if(preferLocal?dayScore(l)>0:dayScore(l)>dayScore(r)) out.days[k]=l;});
+  const map={};(remote.tasks||[]).forEach(t=>map[t.id]=t);(local.tasks||[]).forEach(t=>{if(preferLocal||!map[t.id])map[t.id]=t;});
+  out.tasks=Object.values(map);return out;
+}
+function renderAll(){renderDay();renderMatrix();if(document.getElementById('v-semana').classList.contains('on'))renderWeek();renderDots();}
+async function pull(){
+  if(!sb||!user)return;
+  const {data,error}=await sb.from('agendas').select('data,updated_at').eq('user_id',user.id).maybeSingle();
+  if(error){setAcct('err');return;}
+  const synced=+(lsGet(SYNC_KEY)||0), localChanged=(S._ts||0)>synced, localHas=Object.keys(S.days).some(k=>dayScore(S.days[k])>0)||S.tasks.length>0;
+  if(!data){ if(localHas) await push(true); else lsSet(SYNC_KEY,String(Date.now())); setAcct('ok'); return; }
+  const remote=data.data||{days:{},tasks:[]};
+  if(!localHas||!localChanged){S={days:remote.days||{},tasks:remote.tasks||[],_ts:synced};}
+  else{S=merge(remote,S,synced>0);S._ts=Date.now();}
+  try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){}
+  renderAll();
+  if(localHas&&localChanged) await push(true); else {lsSet(SYNC_KEY,String(S._ts||Date.now()));setAcct('ok');}
+}
+async function push(now){
+  if(!sb||!user)return;
+  clearTimeout(pushT);
+  const go=async()=>{setAcct('saving');const ts=Date.now();
+    const {error}=await sb.from('agendas').upsert({user_id:user.id,data:{days:S.days,tasks:S.tasks},updated_at:new Date().toISOString()});
+    if(error){setAcct('err');return;} lsSet(SYNC_KEY,String(Math.max(ts,S._ts||0)));setAcct('ok');};
+  if(now) return go(); pushT=setTimeout(go,1200);
+}
+window.cloudSchedule=function(){if(user)push(false);};
+function setAcct(st){
+  const b=document.getElementById('acctBtn'),t=document.getElementById('acctTxt');if(!b)return;
+  b.style.display=cloudReady?'inline-flex':'none';
+  const dh=document.getElementById('dataHint'),dc=document.getElementById('dataCloud');
+  if(!user){b.classList.remove('on');t.textContent='Salvar na nuvem · Entrar';
+    if(cloudReady){dh.innerHTML='Agora a agenda está salva só neste aparelho. <b>Entre ou crie sua conta</b> para salvar na nuvem e abrir em qualquer celular ou computador.';dc.style.display='block';}
+    return;}
+  b.classList.add('on');
+  t.textContent=(st==='saving'?'Salvando… · ':st==='err'?'Sem conexão · ':'Salvo na nuvem · ')+user.email;
+  dh.innerHTML='Sua agenda está salva na nuvem, na conta <b>'+esc(user.email)+'</b>. Entre com ela em qualquer aparelho para ver tudo. Só você vê.';
+  dc.style.display='none';
+}
+function pwField(id,ph){return `<div class="pw"><input type="password" id="${id}" placeholder="${ph}" autocomplete="current-password"><button type="button" class="eye" aria-label="Mostrar senha" onclick="togglePw('${id}',this)">👁</button></div>`;}
+function togglePw(id,btn){const i=document.getElementById(id);const show=i.type==='password';i.type=show?'text':'password';btn.textContent=show?'🙈':'👁';btn.setAttribute('aria-label',show?'Ocultar senha':'Mostrar senha');}
+function openAuth(mode){if(!sb){toast('Conectando… tente de novo em instantes');return;}authMode=mode||authMode;renderAuth();document.getElementById('authBg').classList.add('on');}
+function closeAuth(){document.getElementById('authBg').classList.remove('on');}
+function renderAuth(msg,cls){
+  const el=document.getElementById('authSheet');let h='';
+  if(user){
+    h=`<h3 class="serif" style="font-size:22px">Sua conta</h3><p class="hint" style="margin-top:6px">Conectada como <b>${esc(user.email)}</b>. Sua agenda é salva na nuvem automaticamente.</p>
+    <button class="btn ghost" style="width:100%;margin-top:8px" onclick="signOut()">Sair desta conta</button>
+    <p class="hint" style="margin-top:10px">Ao sair, a agenda some deste aparelho, mas continua guardada na sua conta.</p>`;
+  } else if(authMode==='nova'){
+    h=`<h3 class="serif" style="font-size:22px">Criar nova senha</h3><label>Nova senha</label>${pwField('aPw','Mínimo 6 caracteres')}
+    <button class="btn" style="width:100%;margin-top:14px" onclick="doNewPw()">Salvar nova senha</button>`;
+  } else if(authMode==='esqueci'){
+    h=`<h3 class="serif" style="font-size:22px">Esqueci minha senha</h3><p class="hint" style="margin-top:6px">Enviamos um link para o seu e-mail para criar uma nova senha.</p>
+    <label>E-mail</label><input type="text" id="aEmail" inputmode="email" autocomplete="email" placeholder="seu@email.com">
+    <button class="btn" style="width:100%;margin-top:14px" onclick="doReset()">Enviar link</button>
+    <button class="linkbtn" onclick="authMode='entrar';renderAuth()">Voltar para entrar</button>`;
+  } else {
+    const nova=authMode==='criar';
+    h=`<div class="seg"><button class="${!nova?'on':''}" onclick="authMode='entrar';renderAuth()">Entrar</button><button class="${nova?'on':''}" onclick="authMode='criar';renderAuth()">Criar conta</button></div>
+    <p class="hint" style="margin:8px 0 0">${nova?'Crie sua conta uma vez. Depois é só entrar com o mesmo e-mail e senha em qualquer aparelho.':'Entre para ver sua agenda em qualquer celular ou computador.'}</p>
+    <label>E-mail</label><input type="text" id="aEmail" inputmode="email" autocomplete="email" placeholder="seu@email.com">
+    <label>Senha</label>${pwField('aPw',nova?'Mínimo 6 caracteres':'Sua senha')}
+    <button class="btn" style="width:100%;margin-top:14px" onclick="doAuth()">${nova?'Criar conta':'Entrar'}</button>
+    ${nova?'':'<button class="linkbtn" onclick="authMode=\'esqueci\';renderAuth()">Esqueci minha senha</button>'}`;
+  }
+  h+=`<div class="msg ${cls||''}" id="aMsg">${msg||''}</div><button class="btn ghost" style="width:100%;margin-top:6px" onclick="closeAuth()">Fechar</button>`;
+  el.innerHTML=h;
+}
+function amsg(m,c){const e=document.getElementById('aMsg');if(e){e.textContent=m;e.className='msg '+(c||'');}}
+function trPt(e){const m=(e&&e.message||'').toLowerCase();
+  if(m.includes('invalid login'))return 'E-mail ou senha incorretos.';
+  if(m.includes('already registered')||m.includes('already been registered'))return 'Este e-mail já tem conta. Use a opção Entrar.';
+  if(m.includes('password')&&m.includes('6'))return 'A senha precisa ter pelo menos 6 caracteres.';
+  if(m.includes('not confirmed'))return 'Confirme seu e-mail pelo link que enviamos e tente de novo.';
+  if(m.includes('valid email')||m.includes('invalid email'))return 'Digite um e-mail válido.';
+  if(m.includes('rate limit'))return 'Muitas tentativas. Aguarde alguns minutos.';
+  return 'Não deu certo. Verifique a internet e tente de novo.';}
+async function doAuth(){
+  const email=document.getElementById('aEmail').value.trim(),pw=document.getElementById('aPw').value;
+  if(!email||!pw)return amsg('Preencha e-mail e senha.','err');
+  amsg('Aguarde…');
+  if(authMode==='criar'){
+    const {data,error}=await sb.auth.signUp({email,password:pw,options:{emailRedirectTo:location.origin}});
+    if(error)return amsg(trPt(error),'err');
+    if(!data.session)return amsg('Conta criada! Abra seu e-mail e toque no link de confirmação. Depois volte aqui e entre.','ok');
+  } else {
+    const {error}=await sb.auth.signInWithPassword({email,password:pw});
+    if(error)return amsg(trPt(error),'err');
+  }
+}
+async function doReset(){
+  const email=document.getElementById('aEmail').value.trim();if(!email)return amsg('Digite seu e-mail.','err');
+  amsg('Aguarde…');const {error}=await sb.auth.resetPasswordForEmail(email,{redirectTo:location.origin});
+  amsg(error?trPt(error):'Pronto! Abra seu e-mail e toque no link para criar a nova senha.',error?'err':'ok');
+}
+async function doNewPw(){
+  const pw=document.getElementById('aPw').value;if(pw.length<6)return amsg('A senha precisa ter pelo menos 6 caracteres.','err');
+  const {error}=await sb.auth.updateUser({password:pw});
+  if(error)return amsg(trPt(error),'err');authMode='entrar';renderAuth('Senha alterada!','ok');
+}
+async function signOut(){
+  await push(true);await sb.auth.signOut();
+}
+async function onUser(u){
+  const prev=lsGet(OWNER_KEY);
+  if(u&&prev&&prev!==u.id){S={days:{},tasks:[]};lsSet(SYNC_KEY,'0');try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){}renderAll();}
+  user=u;
+  if(u){lsSet(OWNER_KEY,u.id);setAcct('saving');await pull();if(document.getElementById('authBg').classList.contains('on')&&authMode!=='nova'){renderAuth();toast('Agenda salva na nuvem ☁︎');setTimeout(closeAuth,900);}}
+  else setAcct();
+}
+function cloudInit(){
+  sb=window.supabase.createClient(SB_URL,SB_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
+  sb.auth.onAuthStateChange((ev,session)=>{
+    if(ev==='PASSWORD_RECOVERY'){user=session&&session.user;authMode='nova';openAuth('nova');return;}
+    if(ev==='SIGNED_OUT'){user=null;S={days:{},tasks:[]};lsDel(OWNER_KEY);lsSet(SYNC_KEY,'0');try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){}renderAll();setAcct();renderAuth('Você saiu da conta.','ok');return;}
+    if(ev==='INITIAL_SESSION'||ev==='SIGNED_IN'){const u=session&&session.user;if((u&&u.id)!==(user&&user.id)||ev==='INITIAL_SESSION')setTimeout(()=>onUser(u||null),0);}
+  });
+  document.addEventListener('visibilitychange',()=>{if(!user)return;if(document.visibilityState==='hidden'&&pushT){push(true);}else if(document.visibilityState==='visible'){pull();}});
+}
+if(cloudReady){const sc=document.createElement('script');sc.src='https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2';sc.onload=()=>{try{cloudInit();}catch(e){}};document.head.appendChild(sc);}
+setAcct();
 
 renderDay();drawClock();
 </script>
